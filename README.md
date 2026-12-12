@@ -2,6 +2,8 @@
 
 EMOO 开放平台命令行工具，覆盖鉴权、通讯录、数据搜索/聚合、对话、消息推送、工作项/待办、个人快捷方式、EMOO Base、Agent/角色/权限、知识库文件等全部 OpenAPI 接口。
 
+> **v0.3.1** 统一由 [emoo-ai/emoo-cli](https://github.com/emoo-ai/emoo-cli) 维护。修复切换账号时复用旧令牌或查询缓存的问题，隐藏认证信息，补齐 Base 写入命令的 `--dry-run` 预览。
+>
 > **v0.3.0 (2026-10-17)**：知识图谱 v2 + 聚合意图管线。KM 改用 `/data` 精确采样并发现文档字段（含 `明细.*.金额` 嵌套列），`skill pipeline intent` 自动识别合计/平均/最高/排名/趋势/数量等统计意图并生成 `aggregate` 步骤，`skill pipeline search` 可直接执行聚合，支持 `--fallback` 回退文档搜索。旧版 KM 缓存会因 `schema_version` 不匹配自动重建。
 >
 > **v0.2.0 (2026-10-17)**：同步远端 73 个 API 操作。新增 `todo`、`shortcut`、`data aggregate`、`message batch/status/status-query`、`file register/permission/extract`、`chat agent-send`、`contact/role batch-get`、`role members-list`、Agent `data_auth`。`src/commands/endpoints.json` 改由 `scripts/sync_api_docs.py` 自动生成。
@@ -10,10 +12,10 @@ EMOO 开放平台命令行工具，覆盖鉴权、通讯录、数据搜索/聚�
 
 ```bash
 # 方式一：pip 从 GitHub 直接安装
-pip install git+https://github.com/allen-emoosearch/emoo-cli.git
+pip install git+https://github.com/emoo-ai/emoo-cli.git
 
 # 方式二：克隆后安装
-git clone https://github.com/allen-emoosearch/emoo-cli.git
+git clone https://github.com/emoo-ai/emoo-cli.git
 cd emoo-cli
 pip install .
 
@@ -21,7 +23,15 @@ pip install .
 pip install -e .
 ```
 
-依赖：Python 3.10+、click、requests、rich。
+需要 Python 3.10 及以上版本。安装时会自动获取 click、requests、rich 和 PyYAML。
+
+从旧版或个人仓库迁移时，请在原 Python 环境中升级。已有的 `~/.emoo/config.json` 可以继续使用。升级后用 `emoo auth status` 核对工作区，脚本请勿从状态输出中提取密钥。
+
+```bash
+python -m pip install --upgrade git+https://github.com/emoo-ai/emoo-cli.git
+emoo --version
+emoo auth status
+```
 
 ## 快速开始
 
@@ -111,12 +121,13 @@ emoo --json schema data.search   # 机器可读，Agent 可编程消费
 
 ### --dry-run
 
-对有副作用的命令预览请求而不执行：
+带有 `--dry-run` 选项的命令只预览请求，不提交写入。Base 的记录、表和列操作可离线预览。按表名查找权限策略或更新策略时，仍会读取表信息或当前权限。
 
 ```bash
 emoo chat send -q "你好" --dry-run
 emoo message push -t normal -c "通知" --from-title "test" --dry-run
-emoo api POST /v1/data/records -d '{"table_name":"t","records":[...]}' --dry-run
+emoo --json base record-create --table-name "订单" --records '[{"订单号":"A001"}]' --dry-run
+emoo api POST /v1/data/records -d '{"table_name":"t","records":[]}' --dry-run
 ```
 
 ---
@@ -196,7 +207,7 @@ EMOO_CLIENT_ID=xxx EMOO_CLIENT_SECRET=yyy emoo auth login
 
 #### `emoo auth status`
 
-查看当前认证状态：认证方式（API Key / OAuth2）、Token 有效期、Base URL、默认 User ID。
+查看认证方式、Token 有效期、Base URL 和默认 User ID。JSON 输出保留原字段名，API Key、应用密钥和访问令牌的值显示为 `***`。切换应用、认证方式或部署重新登录后，请重新设置默认用户。OAuth2 登录失败会保留原配置。
 
 ```bash
 emoo auth status
@@ -1615,11 +1626,11 @@ emoo --json file extract <file_key>
 远端 API 文档源：`https://open.emooai.com/llms.txt`（llms.txt + 每个端点一份 Markdown，内嵌 OpenAPI YAML）。
 
 ```bash
-pip install pyyaml                     # 仅文档同步需要
 python scripts/sync_api_docs.py        # 抓取远端 + 生成下列文件
 python scripts/sync_api_docs.py --check   # 只比对 registry，有差异退出码 1
 python scripts/sync_api_docs.py --offline # 复用 .cache/emoo-docs
 python scripts/check_coverage.py        # 校验每个端点都有对应 L2 命令
+python scripts/test_cli.py              # 登录、查询、账号切换与写入预览（临时配置，无网络）
 python scripts/test_pipeline.py         # KM v2 / 聚合意图单测（无网络）
 python scripts/smoke_test.py            # 只读接口冒烟测试
 ```

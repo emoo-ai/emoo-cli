@@ -2,24 +2,10 @@
 
 from __future__ import annotations
 
-import json
-
 import click
 
 from ..client import EmooClient
-from ..formatters import output, success
-
-
-def _dry_run(ctx, method: str, path: str, body: dict | None = None) -> None:
-    payload: dict = {"dry_run": True, "method": method, "path": path}
-    if body is not None:
-        payload["body"] = body
-    if ctx.obj.get("as_json"):
-        click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
-    else:
-        click.echo(f"DRY-RUN {method} {path}")
-        if body is not None:
-            click.echo(f"  Body:\n{json.dumps(body, ensure_ascii=False, indent=2)}")
+from ..formatters import _dry_run, output, success
 
 
 def _client(ctx) -> EmooClient:

@@ -12,7 +12,7 @@ from __future__ import annotations
 import click
 
 from ..client import EmooClient
-from ..formatters import output, success
+from ..formatters import _dry_run, output, success
 
 
 @click.group("file", help="知识库文件管理 (上传凭证/确认/下载链接)")
@@ -50,7 +50,6 @@ def file_credentials(ctx: click.Context, files_json: str, dry_run: bool) -> None
     """获取一批文件的上传凭证 (1-20 个, 凭证 1h 过期)。
     返回 upload 指令 (method=PUT 直传二进制 / method=POST multipart) + file_key。
     """
-    import json as _json
     files = _parse_files(files_json)
     if not (1 <= len(files) <= 20):
         raise click.BadParameter(f"文件数量需 1-20，当前 {len(files)}")
@@ -58,8 +57,7 @@ def file_credentials(ctx: click.Context, files_json: str, dry_run: bool) -> None
     body = {"files": files}
 
     if dry_run:
-        click.echo("DRY-RUN POST /data/files/upload-credentials")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", "/data/files/upload-credentials", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -74,7 +72,6 @@ def file_credentials(ctx: click.Context, files_json: str, dry_run: bool) -> None
 @click.pass_context
 def file_confirm(ctx: click.Context, files_json: str, dry_run: bool) -> None:
     """确认文件上传完成, 创建文件元数据记录, 返回每个文件 24h 下载链接。"""
-    import json as _json
     files = _parse_files(files_json)
     if not (1 <= len(files) <= 20):
         raise click.BadParameter(f"文件数量需 1-20，当前 {len(files)}")
@@ -82,8 +79,7 @@ def file_confirm(ctx: click.Context, files_json: str, dry_run: bool) -> None:
     body = {"files": files}
 
     if dry_run:
-        click.echo("DRY-RUN POST /data/files/confirm")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", "/data/files/confirm", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -114,7 +110,6 @@ def file_register(ctx: click.Context, file_key: str, file_name: str, file_size: 
                   mime_type: str | None, folder_id: int | None, title: str | None,
                   dry_run: bool) -> None:
     """把已上传的文件登记为知识库文件 (可归属 folder)。"""
-    import json as _json
     body: dict = {
         "file_key": file_key,
         "file_name": file_name,
@@ -128,8 +123,7 @@ def file_register(ctx: click.Context, file_key: str, file_name: str, file_size: 
         body["title"] = title
 
     if dry_run:
-        click.echo("DRY-RUN POST /data/kb-file")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", "/data/kb-file", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -148,7 +142,7 @@ def file_delete(ctx: click.Context, doc_key: str, force: bool, dry_run: bool) ->
         click.confirm(f"确认删除知识库文件 {doc_key}？", abort=True)
 
     if dry_run:
-        click.echo(f"DRY-RUN DELETE /data/kb-file  doc_key={doc_key}")
+        _dry_run(ctx, "DELETE", "/data/kb-file", {"doc_key": doc_key})
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -199,15 +193,13 @@ def file_permission_set(ctx: click.Context, doc_key: str, visible_type: str,
                         deletable_type: str, deletable_users: tuple[str, ...],
                         deletable_groups: tuple[int, ...], dry_run: bool) -> None:
     """整体覆盖设置知识库文件权限 (visible + deletable 都必填)。"""
-    import json as _json
     body = {
         "visible": _audience("visible", visible_type, visible_users, visible_groups),
         "deletable": _audience("deletable", deletable_type, deletable_users, deletable_groups),
     }
 
     if dry_run:
-        click.echo(f"DRY-RUN PUT /data/kb-file/{doc_key}/permission")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "PUT", f"/data/kb-file/{doc_key}/permission", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))

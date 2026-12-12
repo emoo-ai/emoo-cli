@@ -158,6 +158,18 @@ def _truncate(value, max_len: int = 200) -> str:
     return s
 
 
+def _dry_run(ctx, method: str, path: str, body: dict | None = None) -> None:
+    payload: dict = {"dry_run": True, "method": method, "path": path}
+    if body is not None:
+        payload["body"] = body
+    if ctx.obj.get("as_json"):
+        click.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        click.echo(f"DRY-RUN {method} {path}")
+        if body is not None:
+            click.echo(f"  Body:\n{json.dumps(body, ensure_ascii=False, indent=2)}")
+
+
 def success(data: dict, as_json: bool = False) -> None:
     """Print a success response from non-list endpoints."""
     if as_json:
@@ -183,7 +195,6 @@ def token_status(cfg: dict) -> None:
 
     if cfg.get("api_key"):
         table.add_row("认证方式", "API Key")
-        table.add_row("API Key", cfg["api_key"][:20] + "...")
         table.add_row("Base URL", cfg.get("base_url", "N/A"))
         table.add_row("", "")
         table.add_row("说明", "API Key 认证无需 --user-id，直接调用即可")
@@ -192,7 +203,6 @@ def token_status(cfg: dict) -> None:
         expires = cfg.get("expires_at", 0)
         remaining = max(0, int(expires - time.time()))
         table.add_row("认证方式", "OAuth2")
-        table.add_row("Token", cfg["access_token"][:20] + "...")
         table.add_row("剩余有效时间", f"{remaining}s ({remaining // 60}min)")
         table.add_row("Base URL", cfg.get("base_url", "N/A"))
         table.add_row("Default User ID", cfg.get("default_user_id", "未设置"))

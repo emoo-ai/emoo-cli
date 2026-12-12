@@ -5,7 +5,7 @@ from __future__ import annotations
 import click
 
 from ..client import EmooClient
-from ..formatters import output, success, _progress
+from ..formatters import _dry_run, output, success, _progress
 
 
 def _split_str(value: str | None) -> list[str]:
@@ -151,8 +151,7 @@ def agent_create(ctx: click.Context, title: str, agent_type: str, config_json: s
     _apply_data_auth(body, data_auth, ws_app_keys, doc_group_ids, doc_ids)
 
     if dry_run:
-        click.echo(f"DRY-RUN POST /agents")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", "/agents", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -225,8 +224,7 @@ def agent_update(ctx: click.Context, ws_agent_key: str, title: str | None, confi
         return
 
     if dry_run:
-        click.echo(f"DRY-RUN PATCH /agents/{ws_agent_key}")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "PATCH", f"/agents/{ws_agent_key}", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -245,7 +243,7 @@ def agent_delete(ctx: click.Context, ws_agent_key: str, force: bool, dry_run: bo
         click.confirm(f"确认删除 Agent '{ws_agent_key}'？此操作不可逆", abort=True)
 
     if dry_run:
-        click.echo(f"DRY-RUN DELETE /agents/{ws_agent_key}")
+        _dry_run(ctx, "DELETE", f"/agents/{ws_agent_key}")
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))

@@ -21,10 +21,10 @@ emoo:
 
 ```bash
 # 从 GitHub 安装
-pip install git+https://github.com/allen-emoosearch/emoo-cli.git
+pip install git+https://github.com/emoo-ai/emoo-cli.git
 
 # 或克隆后安装
-git clone https://github.com/allen-emoosearch/emoo-cli.git
+git clone https://github.com/emoo-ai/emoo-cli.git
 cd emoo-cli && pip install .
 ```
 

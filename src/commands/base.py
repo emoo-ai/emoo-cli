@@ -6,7 +6,7 @@ import sys
 import click
 
 from ..client import EmooClient
-from ..formatters import success, output, _progress
+from ..formatters import _dry_run, success, output, _progress
 
 
 def _parse_records(value):
@@ -35,12 +35,22 @@ def base():
     """EMOO Base 数据表操作 (表/列/记录增删改查)."""
 
 
+def _write(ctx, method, path, body, dry_run):
+    if dry_run:
+        _dry_run(ctx, method, path, body)
+        return
+    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
+    resp = client.request(method, path, body=body)
+    success(resp, as_json=ctx.obj.get("as_json", False))
+
+
 @base.command()
 @click.option("--table-key", default=None, help="表的系统标识 (与 --table-name 二选一)")
 @click.option("--table-name", default=None, help="表的显示名称 (与 --table-key 二选一)")
 @click.option("--records", "-r", required=True, help="记录 JSON 字符串或文件路径 (数组, 最多100条)")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def record_create(ctx, table_key, table_name, records):
+def record_create(ctx, table_key, table_name, records, dry_run):
     """插入记录到数据表。"""
     _ensure_table(table_key, table_name)
     records_data = _parse_records(records)
@@ -55,9 +65,7 @@ def record_create(ctx, table_key, table_name, records):
     else:
         body["table_name"] = table_name
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.post("/data/records", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "POST", "/data/records", body, dry_run)
 
 
 @base.command()
@@ -66,8 +74,9 @@ def record_create(ctx, table_key, table_name, records):
 @click.option("--record-key", default=None, help="记录标识 (与 --record-title 二选一，优先使用)")
 @click.option("--record-title", default=None, help="记录标题 (依赖 title column)")
 @click.option("--fields", "-f", required=True, help="需要更新的字段 JSON 对象或文件路径")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def record_update(ctx, table_key, table_name, record_key, record_title, fields):
+def record_update(ctx, table_key, table_name, record_key, record_title, fields, dry_run):
     """更新单条记录。"""
     _ensure_table(table_key, table_name)
     if not record_key and not record_title:
@@ -91,17 +100,16 @@ def record_update(ctx, table_key, table_name, record_key, record_title, fields):
     else:
         body["record_title"] = record_title
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.put("/data/records", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "PUT", "/data/records", body, dry_run)
 
 
 @base.command()
 @click.option("--table-key", default=None, help="表的系统标识 (与 --table-name 二选一)")
 @click.option("--table-name", default=None, help="表的显示名称 (与 --table-key 二选一)")
 @click.option("--records", "-r", required=True, help="记录数组 JSON 或文件路径 (每条含 record_key 和 fields, 最多100条)")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def record_batch_update(ctx, table_key, table_name, records):
+def record_batch_update(ctx, table_key, table_name, records, dry_run):
     """批量更新记录。"""
     _ensure_table(table_key, table_name)
     records_data = _parse_records(records)
@@ -116,9 +124,7 @@ def record_batch_update(ctx, table_key, table_name, records):
     else:
         body["table_name"] = table_name
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.post("/data/records/batch-update", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "POST", "/data/records/batch-update", body, dry_run)
 
 
 @base.command()
@@ -126,8 +132,9 @@ def record_batch_update(ctx, table_key, table_name, records):
 @click.option("--table-name", default=None, help="表的显示名称 (与 --table-key 二选一)")
 @click.option("--record-keys", "-k", default=None, help="记录标识数组 JSON 或文件路径 (与 --record-titles 二选一，优先使用)")
 @click.option("--record-titles", default=None, help="记录标题数组 JSON 或文件路径 (依赖 title column)")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def record_delete(ctx, table_key, table_name, record_keys, record_titles):
+def record_delete(ctx, table_key, table_name, record_keys, record_titles, dry_run):
     """删除记录。"""
     _ensure_table(table_key, table_name)
     if record_keys:
@@ -152,9 +159,7 @@ def record_delete(ctx, table_key, table_name, record_keys, record_titles):
     else:
         body["table_name"] = table_name
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.delete("/data/records", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "DELETE", "/data/records", body, dry_run)
 
 
 def _parse_filter_clause(raw: str) -> tuple:
@@ -309,8 +314,9 @@ def _parse_json_or_file(value, name="参数"):
 @click.option("--table-name", "-n", required=True, help="表名称")
 @click.option("--extra", default=None, help="扩展元数据 JSON 对象或文件路径")
 @click.option("--columns", default=None, help="初始列定义 JSON 数组或文件路径 (ColumnDef)")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def table_create(ctx, table_name, extra, columns):
+def table_create(ctx, table_name, extra, columns, dry_run):
     """创建数据表，可同时指定初始列定义。"""
     body: dict = {"table_name": table_name}
     if extra:
@@ -321,9 +327,7 @@ def table_create(ctx, table_name, extra, columns):
             raise click.BadParameter("columns 必须是 JSON 数组")
         body["columns"] = cols
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.post("/data/table", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "POST", "/data/table", body, dry_run)
 
 
 @base.command(name="table-list")
@@ -346,8 +350,9 @@ def table_list(ctx, page_size, current_page):
 @click.option("--table-name", default=None, help="表名称 (与 --table-key 二选一)")
 @click.option("--new-table-name", default=None, help="新表名称 (与 --extra 二选一)")
 @click.option("--extra", default=None, help="扩展元数据 JSON 对象或文件路径")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def table_update(ctx, table_key, table_name, new_table_name, extra):
+def table_update(ctx, table_key, table_name, new_table_name, extra, dry_run):
     """更新数据表名称或扩展元数据。"""
     _ensure_table(table_key, table_name)
     if not new_table_name and not extra:
@@ -363,16 +368,15 @@ def table_update(ctx, table_key, table_name, new_table_name, extra):
     if extra:
         body["extra"] = _parse_json_or_file(extra, "extra")
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.put("/data/table", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "PUT", "/data/table", body, dry_run)
 
 
 @base.command(name="table-delete")
 @click.option("--table-key", default=None, help="表标识 (与 --table-name 二选一)")
 @click.option("--table-name", default=None, help="表名称 (与 --table-key 二选一)")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def table_delete(ctx, table_key, table_name):
+def table_delete(ctx, table_key, table_name, dry_run):
     """软删除数据表。"""
     _ensure_table(table_key, table_name)
 
@@ -382,9 +386,7 @@ def table_delete(ctx, table_key, table_name):
     else:
         body["table_name"] = table_name
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.delete("/data/table", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "DELETE", "/data/table", body, dry_run)
 
 
 @base.command(name="table-get")
@@ -421,9 +423,10 @@ def table_get(ctx, table_key, table_name):
 @click.option("--reference-table-key", default=None, help="关联表的 table_key (reference 类型时使用)")
 @click.option("--options", default=None, help="列选项 JSON 对象或文件路径 (select 类型时使用)")
 @click.option("--extra", default=None, help="扩展元数据 JSON 对象或文件路径")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
 def column_add(ctx, table_key, table_name, column_name, col_type, title_column,
-               multiple, reference_table_key, options, extra):
+               multiple, reference_table_key, options, extra, dry_run):
     """向数据表添加一列。"""
     _ensure_table(table_key, table_name)
 
@@ -443,9 +446,7 @@ def column_add(ctx, table_key, table_name, column_name, col_type, title_column,
     if extra:
         body["extra"] = _parse_json_or_file(extra, "extra")
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.post("/data/table/columns", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "POST", "/data/table/columns", body, dry_run)
 
 
 @base.command(name="column-update")
@@ -455,9 +456,10 @@ def column_add(ctx, table_key, table_name, column_name, col_type, title_column,
 @click.option("--column-name", default=None, help="列名称 (与 --column-key 二选一)")
 @click.option("--new-column-name", default=None, help="新列名称")
 @click.option("--extra", default=None, help="扩展元数据 JSON 对象或文件路径")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
 def column_update(ctx, table_key, table_name, column_key, column_name,
-                  new_column_name, extra):
+                  new_column_name, extra, dry_run):
     """更新列属性。"""
     _ensure_table(table_key, table_name)
     if not column_key and not column_name:
@@ -479,9 +481,7 @@ def column_update(ctx, table_key, table_name, column_key, column_name,
     if extra:
         body["extra"] = _parse_json_or_file(extra, "extra")
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.put("/data/table/columns", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "PUT", "/data/table/columns", body, dry_run)
 
 
 @base.command(name="column-delete")
@@ -489,8 +489,9 @@ def column_update(ctx, table_key, table_name, column_key, column_name,
 @click.option("--table-name", default=None, help="表名称 (与 --table-key 二选一)")
 @click.option("--column-key", default=None, help="列标识 (与 --column-name 二选一)")
 @click.option("--column-name", default=None, help="列名称 (与 --column-key 二选一)")
+@click.option("--dry-run", is_flag=True, help="预览请求而不执行")
 @click.pass_context
-def column_delete(ctx, table_key, table_name, column_key, column_name):
+def column_delete(ctx, table_key, table_name, column_key, column_name, dry_run):
     """软删除列。"""
     _ensure_table(table_key, table_name)
     if not column_key and not column_name:
@@ -506,9 +507,7 @@ def column_delete(ctx, table_key, table_name, column_key, column_name):
     else:
         body["column_name"] = column_name
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
-    resp = client.delete("/data/table/columns", body=body)
-    success(resp, as_json=ctx.obj.get("as_json", False))
+    _write(ctx, "DELETE", "/data/table/columns", body, dry_run)
 
 
 # ──────────────────────────── 表权限管理 ────────────────────────────
@@ -630,8 +629,7 @@ def permission_create(ctx: click.Context, table_key: str | None, table_name: str
     }
 
     if dry_run:
-        click.echo(f"DRY-RUN POST /data/table/{tk}/permissions")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", f"/data/table/{tk}/permissions", body)
         return
 
     resp = client.request("POST", f"/data/table/{tk}/permissions", body=body)
@@ -723,8 +721,7 @@ def permission_update(ctx: click.Context, role_key: str, table_key: str | None, 
         body["allow_schema_delete"] = allow_schema_delete
 
     if dry_run:
-        click.echo(f"DRY-RUN PUT /data/table/{tk}/permissions/{role_key}")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "PUT", f"/data/table/{tk}/permissions/{role_key}", body)
         return
 
     resp = client.request("PUT", f"/data/table/{tk}/permissions/{role_key}", body=body)
@@ -748,7 +745,7 @@ def permission_delete(ctx: click.Context, role_key: str, table_key: str | None, 
     tk = _resolve_table_key(client, table_key, table_name)
 
     if dry_run:
-        click.echo(f"DRY-RUN DELETE /data/table/{tk}/permissions/{role_key}")
+        _dry_run(ctx, "DELETE", f"/data/table/{tk}/permissions/{role_key}")
         return
 
     resp = client.request("DELETE", f"/data/table/{tk}/permissions/{role_key}")

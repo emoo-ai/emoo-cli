@@ -5,7 +5,7 @@ from __future__ import annotations
 import click
 
 from ..client import EmooClient
-from ..formatters import output, success, _progress
+from ..formatters import _dry_run, output, success, _progress
 
 
 @click.group("role", help="角色管理 (工作区角色/群组)")
@@ -70,10 +70,8 @@ def role_create(ctx: click.Context, name: str, desc: str | None, dry_run: bool) 
     if desc:
         body["group_desc"] = desc
 
-    import json as _json
     if dry_run:
-        click.echo("DRY-RUN POST /ws-groups")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", "/ws-groups", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -100,10 +98,8 @@ def role_update(ctx: click.Context, role_id: int, name: str | None, desc: str | 
         click.echo("⚠ 未指定任何要更新的字段")
         return
 
-    import json as _json
     if dry_run:
-        click.echo(f"DRY-RUN PATCH /ws-groups/{role_id}")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "PATCH", f"/ws-groups/{role_id}", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -122,7 +118,7 @@ def role_delete(ctx: click.Context, role_id: int, force: bool, dry_run: bool) ->
         click.confirm(f"确认删除角色 ID={role_id}？成员关系自动解除", abort=True)
 
     if dry_run:
-        click.echo(f"DRY-RUN DELETE /ws-groups/{role_id}")
+        _dry_run(ctx, "DELETE", f"/ws-groups/{role_id}")
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -153,10 +149,8 @@ def role_members_add(ctx: click.Context, role_id: int, open_ids: tuple[str, ...]
 
     body = {"open_ids": ids}
 
-    import json as _json
     if dry_run:
-        click.echo(f"DRY-RUN POST /ws-groups/{role_id}/members")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", f"/ws-groups/{role_id}/members", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -173,7 +167,7 @@ def role_members_remove(ctx: click.Context, role_id: int, open_id: str,
                         dry_run: bool) -> None:
     """从角色中移除单个成员。"""
     if dry_run:
-        click.echo(f"DRY-RUN DELETE /ws-groups/{role_id}/members/{open_id}")
+        _dry_run(ctx, "DELETE", f"/ws-groups/{role_id}/members/{open_id}")
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))

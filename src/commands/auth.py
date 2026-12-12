@@ -16,38 +16,46 @@ def auth():
 @click.option("--client-id", envvar="EMOO_CLIENT_ID", help="客户端 ID (OAuth2 方式)")
 @click.option("--client-secret", hide_input=True, envvar="EMOO_CLIENT_SECRET", help="客户端密钥 (OAuth2 方式)")
 @click.option("--api-key", envvar="EMOO_API_KEY", help="API Key (以 emoo_ 开头，使用 API Key 认证)")
-@click.option("--base-url", envvar="EMOO_BASE_URL", help="API Base URL")
-def login(client_id, client_secret, api_key, base_url):
+@click.option("--base-url", help="API Base URL")
+@click.pass_context
+def login(ctx, client_id, client_secret, api_key, base_url):
     """登录并获取 API Token (OAuth2 或 API Key 二选一)."""
+    if not api_key:
+        if not client_id:
+            client_id = click.prompt("Client ID")
+        if not client_secret:
+            client_secret = click.prompt("Client Secret", hide_input=True)
+    cfg = config.load()
+    previous_url = cfg.get("base_url", config.DEFAULT_BASE_URL)
+    base_url = base_url or ctx.obj.get("base_url") or previous_url
+    if (base_url.rstrip("/") != previous_url.rstrip("/")
+            or cfg.get("client_id") != client_id or cfg.get("api_key") != api_key):
+        cfg.pop("default_user_id", None)
+        cfg.pop("default_user_name", None)
+    cfg["base_url"] = base_url
     if api_key:
-        cfg = config.load()
         cfg["api_key"] = api_key
-        if base_url:
-            cfg["base_url"] = base_url
         # Clear OAuth2 credentials when switching to API Key
         cfg.pop("client_id", None)
         cfg.pop("client_secret", None)
         cfg.pop("access_token", None)
         cfg.pop("expires_at", None)
-        config.save(cfg)
-        click.echo("API Key 已保存到 ~/.emoo/config.json")
     else:
-        if not client_id:
-            client_id = click.prompt("Client ID")
-        if not client_secret:
-            client_secret = click.prompt("Client Secret", hide_input=True)
-        cfg = config.load()
+        # 先用这次传入的凭证换令牌，失败时保留原登录状态。
+        cfg.update(EmooClient.fetch_token(base_url, client_id, client_secret))
         cfg["client_id"] = client_id
         cfg["client_secret"] = client_secret
-        if base_url:
-            cfg["base_url"] = base_url
         # Clear API Key when switching to OAuth2
         cfg.pop("api_key", None)
-        config.save(cfg)
 
-        client = EmooClient(base_url=base_url)
+    config.save(cfg)
+    if ctx.obj.get("as_json"):
+        output({"auth_type": "api_key" if api_key else "oauth2", "base_url": base_url}, as_json=True)
+    elif api_key:
+        click.echo("API Key 已保存到 ~/.emoo/config.json")
+    else:
         click.echo("Token 获取成功，已保存到 ~/.emoo/config.json")
-        token_status(config.load())
+        token_status(cfg)
 
 
 @auth.command()
@@ -56,8 +64,10 @@ def status(ctx):
     """查看当前 Token 状态."""
     cfg = config.load()
     if ctx.obj.get("as_json", False):
-        import json
-        print(json.dumps(cfg, indent=2, ensure_ascii=False))
+        for key in ("api_key", "client_secret", "access_token"):
+            if cfg.get(key):
+                cfg[key] = "***"
+        output(cfg, as_json=True)
     else:
         token_status(cfg)
 
@@ -159,19 +169,14 @@ def switch(name, save_as, list_only):
         click.echo("可用配置:")
         for c in sorted(configs):
             cfg_path = os.path.join(config_dir, f"config.{c}.json")
-            cfg_key = ""
             cfg_hash = ""
             try:
                 with open(cfg_path, "rb") as f:
-                    cfg_hash = md5(f.read()).hexdigest()  # noqa: F821
-                with open(cfg_path) as f:
-                    cfg_data = json.load(f)  # noqa: F821
-                cfg_key = (cfg_data.get("api_key") or cfg_data.get("client_id", ""))[:16]
+                    cfg_hash = md5(f.read()).hexdigest()
             except Exception:
                 pass
-            marker = " ← 当前" if cfg_hash == current_hash else ""
-            label = f"{c} ({cfg_key}...)" if cfg_key else c
-            click.echo(f"  {label}{marker}")
+            marker = " ← 当前" if current_hash and cfg_hash == current_hash else ""
+            click.echo(f"  {c}{marker}")
         return
 
     # Switch
