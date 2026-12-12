@@ -40,6 +40,7 @@ emoo skill pipeline knowledge-map --auto --ttl 24h
 | 🗨️ 聊天/群消息 | `emoo skill pipeline analyze` |
 | 📄 文档/知识库 | `emoo data search` (需带 filter) |
 | 📊 结构化表格 | `emoo base record-list` |
+| 📈 聚合统计 | `emoo data aggregate` (count/sum/avg/min/max/values) |
 | 📦 大量拉取 | `emoo data get` (无500上限) |
 
 ---
@@ -97,6 +98,32 @@ emoo data search -k "关键词" -f '{"field":"ws_app.ws_app_key","operator":"eq"
 emoo data search -k "关键词" --max-results 500
 # ⚠️ 硬上限500, 超过用 data get
 ```
+
+---
+
+## 四·五、聚合统计 `data aggregate`
+
+```bash
+emoo data aggregate -m count                               # 总量
+emoo data aggregate -m sum --field 合同金额                # 金额合计
+emoo data aggregate -m count --group-by 部门               # 分组
+emoo data aggregate -m count --group-by 签约日 --interval month   # 月度趋势
+emoo data aggregate -m values --field 工号                 # 枚举值
+# 过滤条件格式同 data search (-f)
+# 服务端聚合，避免拉全量文档；hard cap: 50 组 / 200 值
+```
+
+### 让管线自动选字段 (KM v2)
+
+```bash
+emoo skill pipeline knowledge-map --auto --ttl 24h   # KM v2 会扫描文档字段
+emoo skill pipeline intent "各门店采购金额合计" -o plan.json
+emoo skill pipeline search -p plan.json
+emoo skill pipeline search -p plan.json --fallback   # 聚合无结果时回退搜索
+```
+
+KM v2 的每个文档组记录 `fields`（字段路径/类型/枚举值），`intent` 会自动匹配
+`metric_field` 与 `group_by_field`，无需手工猜字段名。
 
 ---
 

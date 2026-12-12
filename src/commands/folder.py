@@ -5,7 +5,7 @@ from __future__ import annotations
 import click
 
 from ..client import EmooClient
-from ..formatters import output, success, _progress
+from ..formatters import _dry_run, output, success, _progress
 
 
 @click.group("folder", help="知识库文件夹管理 (限超管)")
@@ -70,10 +70,8 @@ def folder_create(ctx: click.Context, name: str, parent_id: int | None, dry_run:
     if parent_id is not None:
         body["parent_id"] = parent_id
 
-    import json as _json
     if dry_run:
-        click.echo("DRY-RUN POST /data/folder")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "POST", "/data/folder", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -104,10 +102,8 @@ def folder_update(ctx: click.Context, folder_id: int, name: str | None,
         click.echo("⚠ 需至少提供 --name 或 --parent-id 之一")
         return
 
-    import json as _json
     if dry_run:
-        click.echo(f"DRY-RUN PUT /data/folder")
-        click.echo(f"  Body:\n{_json.dumps(body, indent=2, ensure_ascii=False)}")
+        _dry_run(ctx, "PUT", "/data/folder", body)
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
@@ -126,7 +122,7 @@ def folder_delete(ctx: click.Context, folder_id: int, force: bool, dry_run: bool
         click.confirm(f"确认删除 folder ID={folder_id}？子孙 folder 级联删除", abort=True)
 
     if dry_run:
-        click.echo(f"DRY-RUN DELETE /data/folder  body={{\"folder_id\":{folder_id}}}")
+        _dry_run(ctx, "DELETE", "/data/folder", {"folder_id": folder_id})
         return
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))

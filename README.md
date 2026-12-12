@@ -1,15 +1,21 @@
 # emoo-cli
 
-EMOO 开放平台命令行工具，覆盖鉴权、通讯录、数据搜索、对话、消息推送、EMOO Base 等全部 OpenAPI 接口。
+EMOO 开放平台命令行工具，覆盖鉴权、通讯录、数据搜索/聚合、对话、消息推送、工作项/待办、个人快捷方式、EMOO Base、Agent/角色/权限、知识库文件等全部 OpenAPI 接口。
+
+> **v0.3.1** 统一由 [emoo-ai/emoo-cli](https://github.com/emoo-ai/emoo-cli) 维护。修复切换账号时复用旧令牌或查询缓存的问题，隐藏认证信息，补齐 Base 写入命令的 `--dry-run` 预览。
+>
+> **v0.3.0 (2026-10-17)**：知识图谱 v2 + 聚合意图管线。KM 改用 `/data` 精确采样并发现文档字段（含 `明细.*.金额` 嵌套列），`skill pipeline intent` 自动识别合计/平均/最高/排名/趋势/数量等统计意图并生成 `aggregate` 步骤，`skill pipeline search` 可直接执行聚合，支持 `--fallback` 回退文档搜索。旧版 KM 缓存会因 `schema_version` 不匹配自动重建。
+>
+> **v0.2.0 (2026-10-17)**：同步远端 73 个 API 操作。新增 `todo`、`shortcut`、`data aggregate`、`message batch/status/status-query`、`file register/permission/extract`、`chat agent-send`、`contact/role batch-get`、`role members-list`、Agent `data_auth`。`src/commands/endpoints.json` 改由 `scripts/sync_api_docs.py` 自动生成。
 
 ## 安装
 
 ```bash
 # 方式一：pip 从 GitHub 直接安装
-pip install git+https://github.com/allen-emoosearch/emoo-cli.git
+pip install git+https://github.com/emoo-ai/emoo-cli.git
 
 # 方式二：克隆后安装
-git clone https://github.com/allen-emoosearch/emoo-cli.git
+git clone https://github.com/emoo-ai/emoo-cli.git
 cd emoo-cli
 pip install .
 
@@ -17,7 +23,15 @@ pip install .
 pip install -e .
 ```
 
-依赖：Python 3.10+、click、requests、rich。
+需要 Python 3.10 及以上版本。安装时会自动获取 click、requests、rich 和 PyYAML。
+
+从旧版或个人仓库迁移时，请在原 Python 环境中升级。已有的 `~/.emoo/config.json` 可以继续使用。升级后用 `emoo auth status` 核对工作区，脚本请勿从状态输出中提取密钥。
+
+```bash
+python -m pip install --upgrade git+https://github.com/emoo-ai/emoo-cli.git
+emoo --version
+emoo auth status
+```
 
 ## 快速开始
 
@@ -51,7 +65,7 @@ L1 快捷:  emoo skill run <name> / pipeline           智能默认值、MD 驱�
 | 层 | 谁写 | 覆盖 | 价值 |
 |---|:---:|:---:|------|
 | L3 `api` | 自动生成 | 100% API | 无需等待封装，第一天即可用 |
-| L2 域命令 | 手写 | 16 端点 | 结构化、参数校验、Rich 表格 |
+| L2 域命令 | 手写 | 73 端点 | 结构化、参数校验、Rich 表格 |
 | L1 skill | 用户 + 手写 | 高频场景 | 智能默认值、CSV 导出、Claude Code 集成 |
 
 ### Agent 原生契约
@@ -107,12 +121,13 @@ emoo --json schema data.search   # 机器可读，Agent 可编程消费
 
 ### --dry-run
 
-对有副作用的命令预览请求而不执行：
+带有 `--dry-run` 选项的命令只预览请求，不提交写入。Base 的记录、表和列操作可离线预览。按表名查找权限策略或更新策略时，仍会读取表信息或当前权限。
 
 ```bash
 emoo chat send -q "你好" --dry-run
 emoo message push -t normal -c "通知" --from-title "test" --dry-run
-emoo api POST /v1/data/records -d '{"table_name":"t","records":[...]}' --dry-run
+emoo --json base record-create --table-name "订单" --records '[{"订单号":"A001"}]' --dry-run
+emoo api POST /v1/data/records -d '{"table_name":"t","records":[]}' --dry-run
 ```
 
 ---
@@ -192,7 +207,7 @@ EMOO_CLIENT_ID=xxx EMOO_CLIENT_SECRET=yyy emoo auth login
 
 #### `emoo auth status`
 
-查看当前认证状态：认证方式（API Key / OAuth2）、Token 有效期、Base URL、默认 User ID。
+查看认证方式、Token 有效期、Base URL 和默认 User ID。JSON 输出保留原字段名，API Key、应用密钥和访问令牌的值显示为 `***`。切换应用、认证方式或部署重新登录后，请重新设置默认用户。OAuth2 登录失败会保留原配置。
 
 ```bash
 emoo auth status
@@ -248,6 +263,16 @@ emoo --user-id <id> contact list --json
 emoo --user-id <id> contact update open_xxx
 emoo --user-id <id> contact update open_xxx --username "新名称"
 emoo --user-id <id> contact update open_xxx --ext-info '{"key":"value"}'
+```
+
+#### `emoo contact batch-get`
+
+批量按 `open_id` 查询用户（1-100 个，按请求顺序返回；查不到的用户静默省略）。
+
+```bash
+emoo --user-id <id> contact batch-get open_aaa open_bbb
+emoo --user-id <id> contact batch-get -f ./open_ids.txt
+emoo --user-id <id> --json contact batch-get open_aaa
 ```
 
 ---
@@ -380,6 +405,31 @@ emoo --user-id <id> data get --stream \
 > **注意**: `--stream` 不加 `--max-results` 时会一直拉取直到数据源返回 `has_more=false`，
 > 可能耗时较长。建议先用 `--max-results` 试探数据量，或配合日期过滤缩小范围。
 
+#### `emoo data aggregate`
+
+在可见文档范围内做服务端聚合，避免拉全量数据到本地计算。
+
+| 参数 | 必填 | 说明 |
+|------|:----:|------|
+| `-m, --metric` | 是 | `count` / `sum` / `avg` / `min` / `max` / `values` |
+| `--field` | 条件 | 聚合字段（count 可省；table 字段可用 `明细.*.金额`） |
+| `--group-by` | 否 | 分组字段 |
+| `--interval` | 否 | 时间分桶：`day/week/month/quarter/year` |
+| `--max-groups` | 否 | 分组桶上限（hard cap 50） |
+| `--max-values` | 否 | values 返回值上限（hard cap 200） |
+| `-f, --filter` | 否 | 过滤条件（格式同 `data search`） |
+
+```bash
+emoo --user-id <id> data aggregate -m count
+emoo --user-id <id> data aggregate -m sum --field 合同金额
+emoo --user-id <id> data aggregate -m count --group-by 部门
+emoo --user-id <id> data aggregate -m count --group-by 签约日 --interval month
+emoo --user-id <id> data aggregate -m values --field 工号
+```
+
+> 不知道字段名？先跑 `emoo skill pipeline knowledge-map`，KM v2 会发现文档字段；再用
+> `emoo skill pipeline intent "各门店采购金额合计"` 自动生成 `metric_field` / `group_by_field`。
+
 ---
 
 ### chat — 对话管理
@@ -417,7 +467,7 @@ emoo --user-id <id> chat create --title "项目讨论"
 
 #### `emoo chat send`
 
-发送对话消息并获取 AI 回复（当前仅支持一次性返回，不支持 SSE 流式）。
+发送对话消息并获取 AI 回复。API 支持 `stream=true` SSE 流式，当前 CLI 仅封装一次性返回。
 
 | 参数 | 必填 | 说明 |
 |------|:----:|------|
@@ -440,42 +490,130 @@ emoo --user-id <id> chat send -q "总结这些文档" --chat-id 5172 --file-list
 
 返回字段：`chat_id`、`message_id`、`complete_response`（AI 回复，可能含 `[xxx]` 引用标记可按需正则去除）。
 
+#### `emoo chat agent-send`
+
+Agent 身份向自己归属的会话追加 assistant 消息（服务间调用，不加 `--user-id` 也可用）。
+
+```bash
+emoo chat agent-send --chat-id 12345 -c "采购单 PO-2026-0912 已创建"
+emoo chat agent-send --chat-id 12345 -c "长任务进度：60%" --dry-run
+```
+
 ---
 
-### message — 消息推送
+### message — 消息推送与回调
+
+每次推送会在目标用户的待办列表落地一条工作项。带 `--thread-key` 时，同一 `(workspace, user, thread_key)` 只保留一条；重推会刷新内容并浮回待处理（重推即复活）。
 
 #### `emoo message push`
 
-主动推送消息给指定用户。
-
 | 参数 | 必填 | 说明 |
 |------|:----:|------|
-| `-t, --type` | 是 | `normal`（普通通知）或 `agent`（Agent 主动推送） |
-| `-c, --content` | 是 | 消息内容（最长 300 字符） |
-| `-u, --user-id` | 否 | 接收者 Emoo User ID |
+| `-t, --type` | 是 | `normal`（普通通知）或 `agent`（Agent 消息） |
+| `-c, --content` | 是 | 消息内容（工作项存前 500 字；agent 原文写入对话） |
+| `-u, --user-id` | 否 | 接收者 open_id |
+| `--thread-key` | 否 | 业务单据 id（≤128 字符，幂等/复活） |
+| `--due-at` | 否 | 截止时间（ISO 8601，建议带时区偏移） |
 | `--from-title` | 条件 | **(normal 必填)** 来源名称 |
 | `--from-image-url` | 否 | 来源头像 URL |
 | `--detail-link` | 否 | 详情链接 |
 | `--agent-key` | 条件 | **(agent 必填)** Agent 的 ws_agent_key |
-| `--chat-id` | 否 | 目标对话 ID（不传则自动创建） |
+| `--chat-id` | 否 | (agent) 目标对话 ID（不传则自动创建） |
 
 ```bash
-# 普通通知消息
-emoo --user-id <id> message push -t normal -c "审批已通过" --from-title "OA系统"
+# 普通通知（落一条待办）
+emoo message push -t normal -c "审批已通过" --from-title "OA系统" -u open_xxx
 
-# 完整普通消息
-emoo --user-id <id> message push -t normal -c "审批已通过" \
-  --from-title "OA系统" \
-  --from-image-url "https://example.com/logo.png" \
-  --detail-link "https://example.com/detail/123"
+# 带业务单据 id + 截止时间（可重推、可核销）
+emoo message push -t normal -c "审批待处理" --from-title "OA系统" \
+  --thread-key oa:approval-8821 --due-at "2026-09-10T18:00:00+08:00" -u open_xxx
 
-# Agent 主动推送
-emoo --user-id <id> message push -t agent -c "您好，这是本周工作总结" \
-  --agent-key <ws_agent_key> \
-  --chat-id 12345
+# Agent 消息
+emoo message push -t agent -c "任务已完成" --agent-key <ws_agent_key> -u open_xxx
 ```
 
-返回字段：`message_id`、`chat_id`（agent 类型一定返回）、`chat_message_id`（agent 类型一定返回）。
+返回字段：`data.item_id`（工作项 id）、`chat_id`、`chat_message_id`（normal 类型后两者为 null）。
+
+#### `emoo message batch`
+
+批量推送（≤50 条，逐条返回结果，不整体原子）。
+
+```bash
+emoo message batch -f ./messages.json
+cat messages.json | emoo message batch -f -
+```
+
+`messages.json` 为数组，或含 `messages` 字段的对象；每条与 `message push` 的请求体同构。
+
+#### `emoo message status`
+
+按 `thread_key` 批量核销/复活工作项（≤100，幂等）。
+
+```bash
+emoo message status oa:approval-8821 --status resolved   # 核销 → done
+emoo message status oa:approval-8821 --status reopened   # 复活 → pending
+emoo message status -f ./thread_keys.txt --status resolved
+```
+
+#### `emoo message status-query`
+
+按 `thread_key` 对账查询各收件人的工作项状态（≤100，可用于重试前查重）。
+
+```bash
+emoo message status-query oa:approval-8821
+emoo --json message status-query oa:approval-8821
+```
+
+---
+
+### todo — 工作项/待办
+
+管理当前用户的统一工作项（自建 + 外部推送 + Agent 消息落地项）与 Tag。
+
+#### `emoo todo list`
+
+```bash
+emoo todo list                          # 待处理（默认）
+emoo todo list --scope done             # 已完成
+emoo todo list --tag-id 3               # 按 Tag 过滤
+emoo todo list --not-taged              # 仅无 Tag
+```
+
+#### `emoo todo create / update / delete`
+
+```bash
+emoo todo create -c "跟进合同审批" --due-at "2026-10-20T18:00:00+08:00" --tag-id 3
+emoo todo update 123 --status done
+emoo todo update 123 --due-at "2026-10-25T18:00:00+08:00" --tag-id 0  # tag_id=0 清空 Tag
+emoo todo update 123 --clear-due-at                                    # 清空截止时间
+emoo todo delete 123 -f
+```
+
+`update` 语义：不传的字段不修改；`--clear-due-at` / `--clear-remind-at` 传 null 清空；`--tag-id 0` 清空 Tag。内容层（content/due_at）仅自建项可改，推送项只能改状态/Tag/提醒。
+
+#### `emoo todo tag-*`
+
+```bash
+emoo todo tag-list
+emoo todo tag-create -n "紧急" --color "#FF0000"
+emoo todo tag-update 3 -n "非常紧急" --color "#CC0000"   # name + color 都必填
+emoo todo tag-reorder 3 1 2                              # 必须传全部 tag_id
+emoo todo tag-delete 3 -f
+```
+
+---
+
+### shortcut — 个人快捷方式
+
+每个用户最多 10 个快捷方式。
+
+```bash
+emoo shortcut list
+emoo shortcut create -t "审批中心" -u "https://oa.example.com"
+emoo shortcut update 1 -t "新标题" -u "https://example.com"
+emoo shortcut reorder 2 1 3        # 必须传全部 shortcut_id
+emoo shortcut delete 1 -f
+```
 
 ---
 
@@ -591,6 +729,8 @@ base 还包含表/列/权限管理子命令（详见下文 [命令速查](#命�
 浏览工作区中的所有应用（ws_app_key）和文档组，生成知识地图方便搜索前定位数据源。
 
 #### `emoo app overview`
+
+> **Legacy**：推荐使用 `emoo skill pipeline knowledge-map`（它会发现字段并支持聚合意图）。本命令保留用于只关心 `ws_app_key → 文档标题` 的轻量场景。
 
 遍历文档，按 ws_app_key 分组生成 markdown 知识地图，列出每个应用的文档数和示例内容。
 
@@ -775,33 +915,68 @@ emoo skill register --unregister # 取消注册
 三段式智能搜索流水线（子命令组），自动适配不同客户的数据环境。
 
 ```
-emoo skill pipeline knowledge-map    →  生成增强知识图谱 (JSON + MD)
-emoo skill pipeline intent <query>   →  分析意图，输出搜索方案
-emoo skill pipeline search -p plan   →  执行搜索方案，聚合结果
+emoo skill pipeline knowledge-map    →  生成知识图谱 v2 (文档字段目录 + Base 表)
+emoo skill pipeline intent <query>   →  分析意图，输出搜索或聚合方案
+emoo skill pipeline search -p plan   →  执行搜索/聚合方案
 ```
 
-**pipeline knowledge-map** — 扫描工作区，采样文档标题，生成知识图谱。
+**pipeline knowledge-map** — 扫描工作区，使用 `/data` + filter 精确采样真实文档，并发现可聚合字段（schema v2）。
 
 ```bash
 emoo skill pipeline knowledge-map
 emoo skill pipeline knowledge-map --max-sample-per-group 10 -o /tmp/km
+emoo skill pipeline knowledge-map --refresh      # 强制重建
+emoo skill pipeline knowledge-map --skip-base    # 跳过 Base 表嗅探，只建文档 KM（更快）
+emoo --no-cache skill pipeline knowledge-map    # 跳过缓存，重新采样
 ```
 
-**pipeline intent** — 自然语言意图分析，支持中文时间表达（`3月`、`最近7天`、`上周`等）。
+图谱按部署地址和身份隔离。OAuth 使用应用 ID 和实际员工 ID，API Key 使用完整密钥的摘要。旧图谱缺少归属信息时，重新运行生成命令即可。读取图谱的命令使用 `--no-cache` 时需通过 `-k` 指定当前身份生成的 JSON 文件。
+
+KM 的每个文档组现在包含：
+
+- `sample_titles` — 真实文档标题
+- `fields` — 从文档 `content` 提取的字段目录，含 `path` / `type` / `values`
+- 嵌套列路径，如 `菜品明细.*.金额`
+- 应用级 `fields` 合并目录
+
+**pipeline intent** — 自然语言意图分析，支持中文时间表达（`3月`、`近一周`、`近一个月`、`上月`、`上个季度`等）。
 
 ```bash
+# 普通文档搜索意图
 emoo skill pipeline intent "示例门店店3月营收"
 emoo skill pipeline intent "最近7天品项销售" --top 3 -o plan.json
+
+# 聚合统计意图（自动识别 合计/平均/最高/排名/趋势/数量）
+emoo skill pipeline intent "各门店采购金额合计"
+emoo skill pipeline intent "近一周各门店单量"
+emoo skill pipeline intent "按月统计各门店消费总额"
+emoo skill pipeline intent "各门店消费总额排名"
 ```
 
-**pipeline search** — 执行搜索方案，聚合多 app 结果。
+聚合意图会输出 `type=aggregate` 的 plan 步骤：
+
+```json
+{
+  "type": "aggregate",
+  "metric_type": "sum",
+  "metric_field": "实收金额",
+  "group_by_field": "门店名称",
+  "group_by_interval": null,
+  "filters": [[...]]
+}
+```
+
+**pipeline search** — 执行搜索方案；支持 `type=aggregate` 与普通搜索步骤。
 
 ```bash
 emoo skill pipeline search -p plan.json
 emoo skill pipeline search -p plan.json --csv output.csv
+emoo skill pipeline search -p plan.json --fallback   # 聚合无结果时回退文档搜索
 # 管道模式
-emoo skill pipeline intent "营收" -o plan.json && emoo skill pipeline search -p plan.json
+emoo skill pipeline intent "各门店采购金额合计" -o plan.json && emoo skill pipeline search -p plan.json
 ```
+
+`--csv` 导出聚合结果时，列包含 `key / doc_count / metric_value / values / _metric_field / _group_by_field`。
 
 ---
 
@@ -976,6 +1151,14 @@ emoo data get --stream 2>progress.log | jq -c 'select(.ws_app.title | test("POS"
 EMOO CLI 的 stdout/stderr 分离设计使其非常适合管道式数据分析：
 
 ```bash
+# 模式 0: 服务端聚合，不拉明细文档
+emoo --json data aggregate -m count --group-by 门店名称 \
+  -f '[[{"field":"ws_app.ws_app_key","operator":"eq","value":"abc123"}]]'
+
+# 模式 0b: 让 KM v2 自动选字段 + 分组
+emoo skill pipeline intent "各门店采购金额合计" -o plan.json
+emoo skill pipeline search -p plan.json
+
 # 模式 1: 拉取全部数据后用 jq 聚合
 emoo --json data get --max-results 10000 > /tmp/data.json
 jq '.data.results' /tmp/data.json | jq -s '
@@ -1100,13 +1283,24 @@ emoo data get --stream 2>/dev/null \
 | 错误码 | 说明 | 处理建议 |
 |:------:|------|----------|
 | `200` | 成功 | — |
+| `4006` | workspace 不存在 | 检查 Base URL / 工作区 |
+| `4007` | 用户不存在 | 检查 `open_id` |
+| `4008` | 应用不存在 | 检查 `ws_app_key` |
+| `4012` | 资源不存在 | 检查记录/doc_key/folder 等 |
+| `4015` | 参数校验失败 | 看 `data.reason`，用 `emoo schema` 核对 |
+| `4029` / `4031` | 角色重名 / 角色不存在 | 检查角色名或 id |
+| `4041` | 文件不存在 | 先 confirm 上传 |
+| `4042` | 无权限 | 确认当前用户/角色权限 |
+| `4044` | 对话 query 为空 | 检查 `-q` |
+| `4045` | chat_id 不属于当前用户 | 检查 `--chat-id` |
+| `4081` | Agent 不属于当前 workspace | 检查 `ws_agent_key` |
 | `4083` | API Token 无效 | 重新执行 `emoo auth login` |
-| `4084` | Emoo-User-Id 无效 | 检查 `--user-id` 参数是否正确 |
-| `4008` | 应用不存在 | 检查 `ws_app_key` 是否正确 |
-| `4042` | 无权限访问该应用 | 确认当前用户有权访问此应用 |
+| `4084` | Emoo-User-Id 无效 | 检查 `--user-id` |
 | `4092` | ws_agent_key 不存在 | 检查 Agent Key |
-| `4044` | 对话消息不能为空 | 检查 `-q` 参数 |
-| `4133` | 表不存在 | 检查 `--table-name` 或 `--table-key` 是否正确 |
+| `4113` / `4114` | Tag/快捷方式超限 / Tag 重名 | 删除旧项或改名 |
+| `4133` | 表不存在 | 检查 `--table-name` / `--table-key` |
+| `4154` | 触发限流 | 按 `data.retry_after` 重试 |
+| `4205`-`4210` | folder / 权限策略相关错误 | 检查 folder 层级、role 跨表、open_id |
 
 ### HTTP 状态码
 
@@ -1165,21 +1359,46 @@ emoo skill show <name>                     显示 skill MD 内容
 emoo skill run <name> [--params ...]       执行 skill 搜索
 emoo skill create <name>                   创建新 skill (脚手架)
 emoo skill register                        注册/取消注册 Claude Code
-emoo skill pipeline knowledge-map          生成增强知识图谱
-emoo skill pipeline intent "查询意图"      分析意图，输出搜索方案
-emoo skill pipeline search -p plan.json    执行搜索方案，聚合多 app 结果
+emoo skill pipeline knowledge-map          生成知识图谱 v2 (字段目录)
+emoo skill pipeline knowledge-map --skip-base  只建文档 KM (跳过 Base 表，更快)
+emoo skill pipeline intent "各门店单量"    分析意图 → 搜索/聚合方案
+emoo skill pipeline search -p plan.json    执行搜索/聚合方案
+emoo skill pipeline search -p plan --fallback  聚合无结果时回退搜索
 
 emoo contact list                          获取通讯录成员 (分页+关键词)
 emoo contact update <open_id>              更新成员信息 (用户名/扩展信息)
+emoo contact batch-get <open_id...>        批量按 open_id 查用户 (≤100)
 
 emoo data search -k <keyword>              搜索数据 (分页+过滤+markdown+自动翻页)
 emoo data get [--max-results N] [--stream] 游标分页获取数据 (无 500 上限 + 流式输出)
+emoo data aggregate -m count [--group-by]  聚合统计 (count/sum/avg/min/max/values)
 
 emoo chat list                             对话列表
 emoo chat create [--title <title>]         创建新对话
 emoo chat send -q <query>                  发送消息并获取 AI 回复
+emoo chat agent-send --chat-id <id> -c ... Agent 主动推送会话消息
 
-emoo message push -t normal|agent -c ...   主动推送消息
+emoo message push -t normal|agent -c ...   推送消息并落待办
+emoo message push ... --thread-key <key>   幂等推送 (同单据只保留一条, 重推复活)
+emoo message batch -f <json>               批量推送 (≤50)
+emoo message status <key...> --status ...  批量核销/复活 (resolved|reopened)
+emoo message status-query <key...>         对账查询各收件人状态
+
+emoo todo list [--scope pending|done]      工作项列表 (Tag/状态过滤)
+emoo todo create -c <content>              创建自建工作项
+emoo todo update <id>                      更新工作项 (状态/截止/Tag/提醒)
+emoo todo delete <id>                      删除工作项 (仅自建项)
+emoo todo tag-list                         工作项 Tag 列表
+emoo todo tag-create -n <name> --color ... 创建 Tag
+emoo todo tag-update <id>                  更新 Tag
+emoo todo tag-delete <id>                  删除 Tag
+emoo todo tag-reorder <id...>              重排 Tag
+
+emoo shortcut list                         个人快捷方式列表
+emoo shortcut create -t <title> -u <url>   创建快捷方式
+emoo shortcut update <id>                  更新快捷方式
+emoo shortcut delete <id>                  删除快捷方式
+emoo shortcut reorder <id...>              重排快捷方式
 
 emoo base record-create                    新建记录
 emoo base record-update                    更新单条记录
@@ -1198,6 +1417,7 @@ emoo base permission list                  表权限策略管理
 
 emoo agent list                            Agent 列表
 emoo agent create -n <name> -t <type>     创建 Agent
+emoo agent create ... --data-auth include_specified_data --ws-app-keys ...  限定数据源
 emoo agent get <key>                      Agent 详情
 emoo agent update <key>                   更新 Agent
 emoo agent delete <key>                   删除 Agent
@@ -1208,6 +1428,8 @@ emoo role update <id>                     更新角色
 emoo role delete <id>                     删除角色
 emoo role members-add <id> <open_id...>   批量添加成员
 emoo role members-remove <id> <open_id>   移除成员
+emoo role members-list <id>               角色成员列表
+emoo role batch-get <id...>               批量按 id 查角色 (≤100)
 
 emoo folder list [--folder-id <id>]       列出 folder 内容 (混合 folder/table/doc)
 emoo folder create -n <name>              创建 folder (限超管)
@@ -1217,6 +1439,11 @@ emoo folder delete -f <id>                删除 folder (子孙级联)
 emoo file credentials -f '<files-json>'   获取上传凭证 + file_key
 emoo file confirm -f '<files-json>'       确认上传完成 → 24h 下载链接
 emoo file download-url <file_key>         获取下载链接 (24h)
+emoo file register --file-key <key> ...   登记已上传文件为知识库文件
+emoo file delete <doc_key>                删除知识库文件 (软删除)
+emoo file permission-get <doc_key>        读取文件权限
+emoo file permission-set <doc_key> ...    设置文件权限
+emoo file extract <file_key...>           解析文件内容为文本 (≤20)
 ```
 
 ### Agent 管理 (v0.1.7+)
@@ -1241,6 +1468,24 @@ emoo agent update <ws_agent_key> --disabled  # 禁用
 emoo agent delete <ws_agent_key> -f          # 强制删除（跳过确认）
 ```
 
+数据源权限（v0.2.0+）：
+
+```bash
+# 仅允许指定数据源（include_specified_data）
+emoo agent create -n "受限助手" -t webhook -c '<config>' \
+  --data-auth include_specified_data \
+  --ws-app-keys <ws_app_key> --doc-group-ids 1,2 --doc-ids 10,11
+
+# 排除指定数据源
+emoo agent update <ws_agent_key> --data-auth exclude_specified_data \
+  --ws-app-keys <ws_app_key>
+
+# 恢复全部数据
+emoo agent update <ws_agent_key> --data-auth all
+```
+
+`data_auth` 非 `all` 时 `data_auth_config` 三个列表至少一个非空；`data_auth=all` 时不能传 config。
+
 Agent 配置按 `agent_type` 有不同结构：
 
 | 类型 | 必填字段 | 可选字段 |
@@ -1264,9 +1509,14 @@ emoo role update 1 --name "技术一部"
 emoo role delete 1 -f
 
 # 成员管理
+emoo role members-list 1 [--page-size 50]   # 成员列表 (分页)
 emoo role members-add 1 open_xxx open_yyy
 emoo role members-add 1 --file members.txt    # 从文件读取 open_id（每行一个）
 emoo role members-remove 1 open_xxx
+
+# 批量按 id 查询角色（≤100，按请求顺序返回）
+emoo role batch-get 1 2 3
+emoo --json role batch-get -f role_ids.json
 ```
 
 ### 表权限管理 (v0.1.7+)
@@ -1339,6 +1589,62 @@ emoo file download-url <file_key>
 ```
 
 > upload 指令的 `method=POST` 时，需按 `form_fields` 构造 multipart 表单，文件字段名见 `file_field`（默认 `file`）。
+
+#### 知识库文件登记与权限
+
+```bash
+# 把已上传的文件登记为知识库文件（可归属 folder）
+emoo file register --file-key <file_key> --file-name report.pdf --file-size 102400 \
+  --folder-id 12 --title "季度报告"
+
+# 删除知识库文件（软删除）
+emoo file delete <doc_key> -f
+
+# 读取 / 设置文件权限（整体覆盖）
+emoo file permission-get <doc_key>
+emoo file permission-set <doc_key> \
+  --visible-type specified --visible-user open_aaa --visible-group 3 \
+  --deletable-type none
+```
+
+`--visible-type` / `--deletable-type` 取 `all` / `none` / `specified`；`specified` 时至少传一个 `--visible-user`/`--visible-group`（或 deletable 对应参数）。
+
+#### 文件内容解析
+
+```bash
+# 批量解析为纯文本（≤20 个；pdf/docx/pptx/xlsx/csv/txt/md/html/json/xml）
+emoo file extract <file_key1> <file_key2>
+emoo file extract -f ./file_keys.txt --output-dir ./extracted
+emoo --json file extract <file_key>
+```
+
+不走 OCR：图片与纯扫描 PDF 返回空内容；>50MB 文件跳过解析。
+
+---
+
+## 文档维护
+
+远端 API 文档源：`https://open.emooai.com/llms.txt`（llms.txt + 每个端点一份 Markdown，内嵌 OpenAPI YAML）。
+
+```bash
+python scripts/sync_api_docs.py        # 抓取远端 + 生成下列文件
+python scripts/sync_api_docs.py --check   # 只比对 registry，有差异退出码 1
+python scripts/sync_api_docs.py --offline # 复用 .cache/emoo-docs
+python scripts/check_coverage.py        # 校验每个端点都有对应 L2 命令
+python scripts/test_cli.py              # 登录、查询、账号切换与写入预览（临时配置，无网络）
+python scripts/test_pipeline.py         # KM v2 / 聚合意图单测（无网络）
+python scripts/smoke_test.py            # 只读接口冒烟测试
+```
+
+生成文件（不要手改）：
+
+| 文件 | 用途 |
+|------|------|
+| `docs/openapi.json` | 合并后的完整 OpenAPI 规范（Apifox 可导入） |
+| `src/commands/endpoints.json` | `emoo schema` 的端点注册表（73 个操作） |
+| `EMOO_OpenAPI_Documentation.md` | 本文档库的人类可读 API 参考 |
+
+新增端点时在 `scripts/sync_api_docs.py` 的 `KEY_MAP` 中登记 CLI key，脚本会对未登记操作给出警告。
 
 ---
 
