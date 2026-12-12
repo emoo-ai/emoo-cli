@@ -3,11 +3,12 @@
 Produces a structured search plan JSON that `execute_search_plan` can consume.
 """
 
-import json
-import os
 import re
 from datetime import datetime, timedelta
 from typing import Optional
+
+from ..client import EmooClient
+from .knowledge_map import load_knowledge_map
 
 
 # Topic keyword → (suggested search keyword, preferred doc_group name patterns)
@@ -567,7 +568,8 @@ def _build_aggregate_plan(metric: dict, apps: list[dict], candidates: list[dict]
 
 def analyze_intent(
     query: str,
-    knowledge_map_path: str = "emoo_knowledge_map.json",
+    knowledge_map_path: Optional[str] = None,
+    *, client: Optional[EmooClient] = None,
 ) -> dict:
     """Analyze user query against a knowledge map and produce a search plan.
 
@@ -585,19 +587,7 @@ def analyze_intent(
     if metric:
         entities["metric_intent"] = metric
 
-    # Load knowledge map
-    if not os.path.exists(knowledge_map_path):
-        return {
-            "intent": query,
-            "entities": entities,
-            "plan": [],
-            "error": f"知识图谱文件不存在: {knowledge_map_path}\n"
-                     f"请先运行: emoo skill knowledge-map"
-        }
-
-    with open(knowledge_map_path, encoding="utf-8") as f:
-        km = json.load(f)
-
+    km = load_knowledge_map(client or EmooClient(), knowledge_map_path)
     apps = km.get("apps", [])
     if not apps:
         return {"intent": query, "entities": entities, "plan": [],

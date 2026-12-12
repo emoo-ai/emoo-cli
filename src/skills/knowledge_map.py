@@ -10,7 +10,12 @@ import os
 import re
 import time
 from collections import Counter
+from pathlib import Path
 from typing import Optional
+
+from .. import config
+from ..errors import ValidationError
+from ..formatters import _progress
 
 
 KM_SCHEMA_VERSION = 2
@@ -29,6 +34,29 @@ KM_CAPABILITIES = [
     "message_callback",
     "agent_data_auth",
 ]
+
+
+def default_map_path(client) -> Path:
+    return config.CONFIG_DIR / "knowledge_map" / client.cache_scope / "emoo_knowledge_map.json"
+
+
+def load_knowledge_map(client, path=None, *, allow_miss=False) -> Optional[dict]:
+    """默认目录和显式指定的图谱都要校验归属，旧文件仅允许重建。"""
+    if path is None:
+        if not client.use_cache:
+            raise ValidationError("已禁用自动读取缓存，请用 -k 指定当前用户的知识图谱文件")
+        path = default_map_path(client)
+    try:
+        with open(path, encoding="utf-8") as f:
+            km = json.load(f)
+    except (OSError, ValueError):
+        km = None
+    if (isinstance(km, dict) and km.get("schema_version") == KM_SCHEMA_VERSION
+            and km.get("cache_scope") == client.cache_scope):
+        return km
+    if not allow_miss:
+        raise ValidationError("未找到当前用户的有效知识图谱，请运行 emoo skill pipeline knowledge-map --refresh")
+    return None
 
 
 def _sample_docs(client, ws_app_key: str, doc_group_id: str,
@@ -243,10 +271,10 @@ def _scan_base_tables(client) -> list[dict]:
             t_entry["type"] = tbl_type
 
             if tbl_type == "chat":
-                print(f"    🗨️ 检测到聊天表: {tbl_name}, 进行对话线程分析...")
+                _progress(f"    🗨️ 检测到聊天表: {tbl_name}, 进行对话线程分析...")
                 _sniff_chat(client, tbl_name, t_entry)
             else:
-                print(f"    📊 检测到结构化表: {tbl_name}, 进行字段+样本分析...")
+                _progress(f"    📊 检测到结构化表: {tbl_name}, 进行字段+样本分析...")
                 _sniff_sample_rows(client, tbl_name, t_entry)
 
         tables.append(t_entry)
@@ -727,6 +755,7 @@ def generate_knowledge_map(
     """
     km = {
         "schema_version": KM_SCHEMA_VERSION,
+        "cache_scope": client.cache_scope,
         "api_version": KM_API_VERSION,
         "generated_by": f"emoo-cli {_CLI_VERSION}",
         "capabilities": KM_CAPABILITIES,
@@ -740,12 +769,12 @@ def generate_knowledge_map(
     # Step 0: scan Base tables (optional; document-only KM can skip this)
     if not skip_base:
         try:
-            print("正在扫描 Base 数据表...")
+            _progress("正在扫描 Base 数据表...")
             base_tables = _scan_base_tables(client)
             km["base_tables"] = base_tables
             if base_tables:
                 total_recs = sum(t.get("record_count", 0) for t in base_tables)
-                print(f"  Base 表: {len(base_tables)} 个, 共 {total_recs} 条记录")
+                _progress(f"  Base 表: {len(base_tables)} 个, 共 {total_recs} 条记录")
         except Exception:
             pass
 

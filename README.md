@@ -927,9 +927,10 @@ emoo skill pipeline knowledge-map
 emoo skill pipeline knowledge-map --max-sample-per-group 10 -o /tmp/km
 emoo skill pipeline knowledge-map --refresh      # 强制重建
 emoo skill pipeline knowledge-map --skip-base    # 跳过 Base 表嗅探，只建文档 KM（更快）
-
-# 缓存带 schema_version；旧版 KM (v1) 会自动失效并重建
+emoo --no-cache skill pipeline knowledge-map    # 跳过缓存，重新采样
 ```
+
+图谱按部署地址和身份隔离。OAuth 使用应用 ID 和实际员工 ID，API Key 使用完整密钥的摘要。旧图谱缺少归属信息时，重新运行生成命令即可。读取图谱的命令使用 `--no-cache` 时需通过 `-k` 指定当前身份生成的 JSON 文件。
 
 KM 的每个文档组现在包含：
 

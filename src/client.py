@@ -33,7 +33,22 @@ class EmooClient:
         self.base_url = (base_url or config.get_base_url()).rstrip("/")
         self._use_api_key = config.is_api_key_auth()
         self.user_id = None if self._use_api_key else (user_id or config.get_default_user_id())
-        self._use_cache = use_cache
+        self.use_cache = use_cache
+
+    @property
+    def cache_scope(self) -> str:
+        """按部署和实际请求身份隔离本地数据，不在文件名中暴露凭证。"""
+        if self._use_api_key:
+            identity = ["api_key", config.get_api_key()]
+        else:
+            client_id, _ = config.get_client_credentials()
+            if not client_id:
+                raise AuthError("请先登录再使用知识图谱")
+            if not self.user_id:
+                raise AuthError("请用 --user-id 指定知识图谱所属员工")
+            identity = ["oauth", client_id, self.user_id]
+        raw = _json.dumps([self.base_url, identity])
+        return hashlib.sha256(raw.encode()).hexdigest()
 
     def _ensure_token(self) -> None:
         if self._use_api_key:
@@ -129,7 +144,7 @@ class EmooClient:
         self._ensure_token()
         headers = self._headers()
         # Check cache (GET only for safety)
-        if self._use_cache and _cache_ttl > 0 and method == "GET":
+        if self.use_cache and _cache_ttl > 0 and method == "GET":
             key = self._cache_key(headers, method, path, params, body)
             if key in _cache:
                 ts, data = _cache[key]
@@ -178,7 +193,7 @@ class EmooClient:
                 raise
 
         # Store in cache
-        if self._use_cache and _cache_ttl > 0 and method == "GET":
+        if self.use_cache and _cache_ttl > 0 and method == "GET":
             key = self._cache_key(headers, method, path, params, body)
             _cache[key] = (time.time(), result)
 

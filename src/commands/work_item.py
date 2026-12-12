@@ -9,6 +9,7 @@ from __future__ import annotations
 import click
 
 from ..client import EmooClient
+from ..errors import ValidationError
 from ..formatters import _dry_run, output, success
 
 
@@ -114,8 +115,7 @@ def todo_update(ctx: click.Context, item_id: int, content: str | None,
         body["status"] = status
 
     if not body:
-        click.echo("⚠ 未指定任何要更新的字段")
-        return
+        raise ValidationError("请至少指定一个待办更新字段，例如 --content 或 --status")
 
     if dry_run:
         _dry_run(ctx, "PUT", f"/work_item/{item_id}", body)

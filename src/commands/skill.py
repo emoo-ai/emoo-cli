@@ -47,31 +47,13 @@ def _render_markdown(result: dict, query: str) -> None:
     click.echo('\n'.join(lines))
 
 
-def _default_km_namespace() -> str:
-    """Get the KM namespace prefix for current workspace."""
-    cfg = {}
-    try:
-        with open(os.path.expanduser("~/.emoo/config.json")) as f:
-            cfg = json.load(f)
-    except Exception:
-        pass
-    return (cfg.get("api_key") or cfg.get("client_id", "default"))[:12]
-
-
-def _default_km_path() -> str:
-    """Resolve the default knowledge map path, namespaced by API key."""
-    cfg = {}
-    try:
-        with open(os.path.expanduser("~/.emoo/config.json")) as f:
-            cfg = json.load(f)
-    except Exception:
-        pass
-    api_prefix = (cfg.get("api_key", "") or cfg.get("client_id", "default"))[:12]
-    return os.path.expanduser(f"~/.emoo/knowledge_map/{api_prefix}/emoo_knowledge_map.json")
+def _km_client(ctx):
+    return EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"),
+                      use_cache=not ctx.obj.get("no_cache"))
 
 
 from ..skills import generate_knowledge_map, analyze_intent, execute_search_plan
-from ..skills.knowledge_map import KM_SCHEMA_VERSION
+from ..skills.knowledge_map import default_map_path, load_knowledge_map
 from ..skills.analyze import run_analyze
 from ..skills.search import export_results_csv, export_aggregates_csv
 from ..skills.loader import (
@@ -297,7 +279,7 @@ def show(ctx, name, params_only):
 @click.option("--csv", "csv_path", default=None, help="导出 CSV 文件路径")
 @click.option("--max-results", default=200, help="最大结果数 (默认200)")
 @click.option("-k", "--knowledge-map", "km_path", default=None,
-              help="知识图谱路径 (默认 ~/.emoo/knowledge_map/emoo_knowledge_map.json)")
+              help="知识图谱路径 (默认使用当前用户的图谱)")
 @click.pass_context
 def run(ctx, name, csv_path, max_results, km_path):
     """执行 skill 搜索.
@@ -343,14 +325,10 @@ def run(ctx, name, csv_path, max_results, km_path):
             click.echo(f"[错误] {e}", err=True)
         raise click.UsageError("参数校验失败，请检查后重试")
 
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
+    client = _km_client(ctx)
 
-    if km_path is None:
-        default_km = _default_km_path()
-        if os.path.exists(default_km):
-            km_path = default_km
-
-    _progress(f"执行 skill: {sd.name}")
+    if not ctx.obj.get("as_json"):
+        _progress(f"执行 skill: {sd.name}")
 
     outcome = run_skill(client, sd, params, knowledge_map_path=km_path, max_results=max_results)
 
@@ -490,50 +468,28 @@ def knowledge_map(ctx, max_sample_per_group, max_doc_groups, output_dir, auto_mo
     elif ttl.endswith("m"):
         ttl_seconds = int(ttl[:-1]) * 60
 
-    # Default output dir — namespaced by API key to isolate workspaces
+    client = _km_client(ctx)
     if output_dir is None:
-        cfg = {}
-        try:
-            with open(os.path.expanduser("~/.emoo/config.json")) as f:
-                cfg = json.load(f)
-        except Exception:
-            pass
-        api_prefix = (cfg.get("api_key", "") or cfg.get("client_id", "default"))[:12]
-        output_dir = os.path.expanduser(f"~/.emoo/knowledge_map/{api_prefix}")
-    os.makedirs(output_dir, exist_ok=True)
-
+        output_dir = default_map_path(client).parent
     cached_json = os.path.join(output_dir, "emoo_knowledge_map.json")
-    cache_age = 0
-    if os.path.exists(cached_json):
-        cache_age = time.time() - os.path.getmtime(cached_json)
-
-    use_cache = (
-        auto_mode and not force_refresh and cache_age > 0 and cache_age < ttl_seconds
-    )
+    cache_age = time.time() - os.path.getmtime(cached_json) if os.path.isfile(cached_json) else None
     km = None
-    if use_cache:
-        with open(cached_json, encoding="utf-8") as f:
-            km = json.load(f)
-        cached_version = km.get("schema_version")
-        if cached_version != KM_SCHEMA_VERSION:
-            _progress(
-                f"⚠ 知识图谱 schema 版本过旧 (v{cached_version} → v{KM_SCHEMA_VERSION})，"
-                f"重新生成..."
-            )
-            use_cache = False
-            km = None
+    if (client.use_cache and auto_mode and not force_refresh
+            and cache_age is not None and 0 <= cache_age < ttl_seconds):
+        km = load_knowledge_map(client, cached_json, allow_miss=True)
 
-    if use_cache and km is not None:
+    use_cache = km is not None
+    if use_cache:
         _progress(f"📦 使用缓存知识图谱 (生成于 {cache_age/3600:.1f} 小时前, TTL={ttl})")
     else:
-        if force_refresh and cache_age > 0:
+        if force_refresh and cache_age is not None:
             _progress(f"🔄 强制刷新 (缓存已存在 {cache_age/3600:.1f} 小时)")
-        elif cache_age >= ttl_seconds and cache_age > 0:
+        elif cache_age is not None and cache_age >= ttl_seconds:
             _progress(f"⏰ 缓存已过期 ({cache_age/3600:.1f} 小时前, TTL={ttl}), 重新生成...")
         else:
             _progress("正在扫描工作区应用...")
 
-        client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
+        client.use_cache = False
         generate_knowledge_map(
             client,
             max_sample_per_group=max_sample_per_group,
@@ -541,8 +497,7 @@ def knowledge_map(ctx, max_sample_per_group, max_doc_groups, output_dir, auto_mo
             output_dir=output_dir,
             skip_base=skip_base,
         )
-        with open(cached_json, encoding="utf-8") as f:
-            km = json.load(f)
+        km = load_knowledge_map(client, cached_json)
 
     apps = km.get("apps", [])
     total_docs = sum(a.get("doc_count", 0) for a in apps)
@@ -580,7 +535,7 @@ def knowledge_map(ctx, max_sample_per_group, max_doc_groups, output_dir, auto_mo
 @pipeline.command()
 @click.argument("query")
 @click.option("-k", "--knowledge-map", "km_path", default=None,
-              help="知识图谱 JSON 路径 (默认 ~/.emoo/knowledge_map/emoo_knowledge_map.json)")
+              help="知识图谱 JSON 路径 (默认使用当前用户的图谱)")
 @click.option("--top", default=5, help="最多输出几个搜索步骤 (默认5)")
 @click.option("-o", "--output", "output_file", default=None, help="保存搜索方案到文件")
 @click.pass_context
@@ -595,12 +550,7 @@ def intent(ctx, query, km_path, top, output_file):
       emoo skill pipeline intent "上周品项销售情况" --top 3
       emoo skill pipeline intent "最近7天员工考勤" -o plan.json
     """
-    if km_path is None:
-        default_km = _default_km_path()
-        if os.path.exists(default_km):
-            km_path = default_km
-
-    result = analyze_intent(query, knowledge_map_path=km_path)
+    result = analyze_intent(query, knowledge_map_path=km_path, client=_km_client(ctx))
 
     if result.get("error"):
         click.echo(f"[错误] {result['error']}", err=True)
@@ -861,15 +811,11 @@ def analyze(ctx, query, km_path, max_results, compact, no_probe_filter, output_f
       emoo skill pipeline analyze "最近一周发货情况"
       emoo skill pipeline analyze "今天裹包运输" --max-results 200
     """
-    client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
+    client = _km_client(ctx)
     as_json = ctx.obj.get("as_json", False)
 
-    if km_path is None:
-        default_km = _default_km_path()
-        if os.path.exists(default_km):
-            km_path = default_km
-
-    _progress(f"🧠 智能分析: {query}")
+    if not as_json:
+        _progress(f"🧠 智能分析: {query}")
 
     result = run_analyze(client, query, km_path=km_path, compact=compact,
                          exclude_probe=not no_probe_filter, max_results=max_results)

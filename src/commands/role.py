@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import json
+
 import click
 
 from ..client import EmooClient
+from ..errors import ValidationError
 from ..formatters import _dry_run, output, success, _progress
 
 
@@ -176,27 +179,30 @@ def role_members_remove(ctx: click.Context, role_id: int, open_id: str,
 
 
 @role_group.command("batch-get")
-@click.argument("role_ids", type=int, nargs=-1)
+@click.argument("role_ids", nargs=-1)
 @click.option("--file", "-f", "from_file", default=None,
               help="从文件读取角色 id (每行一个，或 JSON 数组)")
 @click.pass_context
-def role_batch_get(ctx: click.Context, role_ids: tuple[int, ...],
+def role_batch_get(ctx: click.Context, role_ids: tuple[str, ...],
                    from_file: str | None) -> None:
     """批量按 id 查询角色 (≤100，按请求顺序返回，缺失项静默省略)。"""
-    ids = list(role_ids)
-    if from_file:
-        with open(from_file, encoding="utf-8") as f:
-            text = f.read().strip()
-        if text.startswith("["):
-            import json
-            ids.extend(json.loads(text))
-        else:
-            ids.extend(int(line.strip()) for line in text.splitlines() if line.strip())
-    ids = [int(i) for i in dict.fromkeys(int(i) for i in ids)]
-    if not ids:
-        raise click.BadParameter("未指定角色 id")
-    if len(ids) > 100:
-        raise click.BadParameter(f"角色 id 最多 100 个，当前 {len(ids)}")
+    values = list(role_ids)
+    try:
+        if from_file:
+            with open(from_file, encoding="utf-8") as f:
+                text = f.read().strip()
+            if text.startswith("["):
+                values.extend(json.loads(text))
+            else:
+                values.extend(line for line in text.splitlines() if line.strip())
+        # 先转为文本，避免 int(True) 和 int(1.5) 静默变成角色 1。
+        ids = list(dict.fromkeys(int(str(value)) for value in values))
+    except OSError:
+        raise ValidationError("无法读取角色文件，请检查 --file 路径和读取权限") from None
+    except ValueError:
+        raise ValidationError("角色 ID 必须是整数，文件请使用 UTF-8 编码，每行一个 ID 或提供 JSON 数组") from None
+    if not 1 <= len(ids) <= 100:
+        raise ValidationError("请提供 1 到 100 个不同的角色 ID")
 
     client = EmooClient(base_url=ctx.obj.get("base_url"), user_id=ctx.obj.get("user_id"))
     resp = client.request("POST", "/ws-groups/batch-get", body={"ws_group_ids": ids})

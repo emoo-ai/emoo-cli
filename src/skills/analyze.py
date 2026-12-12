@@ -10,7 +10,6 @@ Improvements over v2:
 """
 
 import json
-import os
 import re
 import sys
 import time as _time
@@ -18,6 +17,8 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta
 from typing import Optional
+
+from .knowledge_map import load_knowledge_map
 
 
 def _log(msg: str):
@@ -300,16 +301,7 @@ def run_analyze(client, query: str, km_path: Optional[str] = None,
     """Execute the full intelligent analysis pipeline."""
 
     # 1. Load KM
-    if km_path is None:
-        km_path = os.path.expanduser("~/.emoo/knowledge_map")
-        if os.path.isdir(km_path):
-            api_paths = [d for d in os.listdir(km_path) if os.path.isdir(os.path.join(km_path, d))]
-            if api_paths:
-                km_path = os.path.join(km_path, api_paths[0], "emoo_knowledge_map.json")
-    km = {}
-    if os.path.exists(km_path):
-        with open(km_path, encoding="utf-8") as f:
-            km = json.load(f)
+    km = load_knowledge_map(client, km_path)
 
     # 2. Discover chat tables
     chat_tables = _discover_chat_tables(km)

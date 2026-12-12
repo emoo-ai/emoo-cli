@@ -5,12 +5,12 @@ Flow: template substitution → app/doc_group name resolution → search → CSV
 
 import csv
 import json
-import os
 import re
 import sys
 from datetime import datetime, timedelta
 from typing import Any, Optional
 
+from .knowledge_map import load_knowledge_map
 from .loader import SkillDef
 
 API_RESULT_CAP = 500
@@ -19,14 +19,6 @@ API_RESULT_CAP = 500
 def _progress(msg: str) -> None:
     """Write progress to stderr."""
     print(msg, file=sys.stderr)
-
-
-def _resolve_knowledge_map(km_path: str = "emoo_knowledge_map.json") -> Optional[dict]:
-    """Load knowledge map JSON if it exists."""
-    if os.path.exists(km_path):
-        with open(km_path, encoding="utf-8") as f:
-            return json.load(f)
-    return None
 
 
 def _match_app(knowledge_map: dict, app_name: str) -> Optional[str]:
@@ -125,7 +117,7 @@ def _build_time_filters(time_str: str) -> list[dict]:
 
 
 def run_skill(client, skill: SkillDef, user_params: dict[str, str],
-              knowledge_map_path: str = "emoo_knowledge_map.json",
+              knowledge_map_path: Optional[str] = None,
               max_results: int = 200) -> dict:
     """Execute a skill definition against the EMOO API.
 
@@ -153,7 +145,9 @@ def run_skill(client, skill: SkillDef, user_params: dict[str, str],
     outcome["keyword"] = keyword
 
     # Step 2: resolve app + doc_group names from knowledge map
-    km = _resolve_knowledge_map(knowledge_map_path)
+    km = None
+    if knowledge_map_path or skill.app_name or skill.doc_group_name:
+        km = load_knowledge_map(client, knowledge_map_path)
     ws_app_key = None
     doc_group_id = None
 

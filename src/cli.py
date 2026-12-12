@@ -43,7 +43,7 @@ _V = _pkg_version("emoo-cli")
 @click.option("--base-url", envvar="EMOO_BASE_URL",
               help="API Base URL (默认 https://app.emooai.com/open-api/v1)")
 @click.option("--no-cache", "no_cache", is_flag=True, default=False,
-              help="禁用请求缓存 (默认开启5分钟)")
+              help="禁用请求缓存和知识图谱的自动复用")
 @click.option("--cache-ttl", "cache_ttl", type=int, default=None,
               help="请求缓存 TTL 秒数 (默认300)")
 @click.pass_context
